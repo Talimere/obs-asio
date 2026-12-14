@@ -1,27 +1,108 @@
-# obs-asio ![](https://img.shields.io/github/downloads/andersama/obs-asio/total?cacheSeconds=2678400) [![Plugin Build](https://github.com/Andersama/obs-asio/actions/workflows/main.yml/badge.svg)](https://github.com/Andersama/obs-asio/actions/workflows/main.yml)
-![](/images/obs_icon_very_small.png)  ![](/images/TECH_ASIOsmall.png)
+# obs-asio
 
-## ASIO plugin for OBS-Studio ##
+An OBS Studio plugin that captures audio from ASIO devices, such as audio interfaces from
+Focusrite, RME, Steinberg or MOTU. Each **ASIO Input Capture** source picks its own channels,
+so one interface can feed several sources: for example four mono sources for a 4-input
+interface, or two stereo pairs.
 
-**Authors** : Andersama (lead) <anderson.john.alexander(a)gmail.com> and pkv <pkv.stream(a)gmail.com>
+This is a fork of [Andersama/obs-asio](https://github.com/Andersama/obs-asio), updated for
+current OBS and JUCE.
 
-## What is ASIO ? ##
-Audio Stream Input/Output (ASIO) is a computer sound card driver protocol for digital audio specified by Steinberg, providing a low-latency and high fidelity interface between a software application and a computer's sound card. Whereas Microsoft's DirectSound is commonly used as an intermediary signal path for non-professional users, ASIO allows musicians and sound engineers to access external hardware directly. (From [ASIO Wikipedia article](https://en.wikipedia.org/wiki/Audio_Stream_Input/Output) ).
+## Requirements
 
-## This plugin ##
-* We developed a plugin for [OBS Studio](https://obsproject.com/) which is a leading open-source streaming and compositing software.
-* It allows capture of ASIO sound devices, which are often professional or semi-professional grade hardware for studio or home-studio use. * The plugin is designed for Windows and has been tested on windows 10 x64.    
-* There are several versions, we'll only be releasing the most stable so far. All code will still be available on their corresponding branches.   
-  * The JUCE and Bassasio plugin have the most functionalities; they allow multi-device as well as multi-client operation.    
-  * The 2 Portaudio plugins have multi-client but not multi-device capability.
-  * The portaudio plugin v2 differs from portaudio plugin v1 in allowing sources with different devices although only one device is active.    
-  * The RtAudio based plugin is the most basic one and is not released.     
-* Multi-device capability means several asio devices can be used at the same time with OBS Studio. Most applications written with ASIO support including DAW's are limited to one device.
-* Multi-client capability means OBS can create several asio sources with different channel selections from the same device.    
+- Windows 10 or 11, x64
+- OBS Studio **32.2.0 or newer**
+- The ASIO driver for your audio interface
 
-## Installation and Usage ##
+## Usage
 
-[Check the wiki](https://github.com/Andersama/obs-asio/wiki) 
-## How to compile and install the plugin ##
+1. In a scene, add **ASIO Input Capture**.
+2. Pick the **Device**, then the **Format** (Mono, Stereo, ... 7.1). The format sets how many
+   channels the source has.
+3. For each OBS channel, pick the ASIO input that feeds it, or **Mute**.
 
-[Check the wiki](https://github.com/Andersama/obs-asio/wiki)
+Add more sources on the same device for more channels. The device's sample rate and buffer
+size come from its driver; **Device Control Panel** opens the driver's settings. Keep the
+sample rate the same as OBS's (Settings → Audio) to avoid resampling.
+
+Many ASIO drivers allow only one program at a time, so a DAW may not be able to use the
+interface while OBS has it open.
+
+Background on the original plugin: [the upstream wiki](https://github.com/Andersama/obs-asio/wiki).
+
+## Building
+
+Builds use the current [OBS plugin template](https://github.com/obsproject/obs-plugintemplate)
+layout. You need:
+
+- Visual Studio 2026 with the "Desktop development with C++" workload
+- Windows SDK 10.0.26100.0
+- CMake 4.2 or newer
+- Inno Setup 6.3 or newer, only for the installer
+
+Configuring downloads JUCE (see below). In the plain `windows-x64` preset it also downloads
+the OBS 32.2.0 sources, obs-deps and Qt into `.deps` and builds libobs, which takes a while
+the first time:
+
+```
+cmake --preset windows-x64
+cmake --build --preset windows-x64
+```
+
+The plugin is in `build_x64/rundir/RelWithDebInfo/`. To build the installer, build the
+`installer` target in RelWithDebInfo or Release:
+
+```
+cmake --build --preset windows-x64 --target installer
+```
+
+It installs to `C:\ProgramData\obs-studio\plugins\obs-asio`, in both the OBS 32 layout
+(`bin\64bit\`) and the OBS 33+ layout, and removes a 3.x install from OBS's program folder.
+
+### Tests
+
+The unit tests cover the audio path between the ASIO callback and OBS sources
+(`src/ring.hpp`), including multi-threaded stress tests. They need neither OBS, JUCE nor an
+audio interface. Configure with `-DENABLE_TESTS=ON`, build, then run:
+
+```
+ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
+```
+
+Each test case is its own CTest test, so they also show up in Visual Studio's Test Explorer.
+Because they have no dependencies, they also build with any C++17 compiler:
+
+```
+g++ -std=c++17 -O2 -Wall -Wextra -Isrc -Itests tests/*.cpp -o obs-asio-tests -lpthread
+./obs-asio-tests
+```
+
+### Building against a local obs-studio
+
+Set `OBS_STUDIO_DIR` to an obs-studio checkout that has been configured with the same
+generator (for example in a git-ignored `CMakeUserPresets.json` preset that inherits
+`windows-x64`). Then the plugin:
+
+- builds against that checkout's libobs and obs-deps instead of `.deps`
+- builds obs-studio first (turn off with `OBS_STUDIO_BUILD=OFF`)
+- copies itself into obs-studio's `rundir`
+- adds a `run-obs` target. In Visual Studio, pick it as the startup item: Ctrl+F5 runs OBS,
+  F5 debugs it.
+
+## JUCE and licensing
+
+ASIO access comes from [JUCE](https://github.com/juce-framework/JUCE): only its
+`juce_audio_devices` module and the modules that module needs. `cmake/juce.cmake` pins the
+release (currently 9.0.7) by URL and SHA-256. To use a fork or another release, change
+`OBS_ASIO_JUCE_URL` and `OBS_ASIO_JUCE_SHA256` there. To use a local JUCE checkout, configure
+with `-DFETCHCONTENT_SOURCE_DIR_JUCE=<path>`.
+
+- This plugin is licensed under the **GPL, version 3 or later** (`LICENSE`).
+- JUCE's modules are used under the **AGPLv3**.
+- JUCE bundles Steinberg's ASIO SDK headers, which are used under the **GPLv3**.
+
+ASIO is a trademark and software of Steinberg Media Technologies GmbH.
+
+## Authors
+
+Andersama (original author) and pkv, with contributions from Talimere.

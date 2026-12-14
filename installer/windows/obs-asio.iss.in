@@ -1,0 +1,169 @@
+; Windows installer for @PLUGIN_DISPLAY_NAME@.
+; Inno Setup 6.3 or newer (7 works). Configured by CMake (installer/windows/installer.cmake)
+; and compiled by the "installer" target (package-installer.cmake), which passes
+; StagingDir: the result of "cmake --install" for one configuration.
+
+#if VER < EncodeVer(6, 3, 0)
+  #error Inno Setup 6.3 or newer is required
+#endif
+#ifndef StagingDir
+  #error Pass /DStagingDir=<cmake --install prefix>
+#endif
+
+#define PluginName "@PLUGIN_NAME@"
+#define DisplayName "@PLUGIN_DISPLAY_NAME@"
+#define Version "@PLUGIN_VERSION@"
+
+[Setup]
+; Never change AppId: upgrades and the uninstaller find earlier installs by it.
+AppId={{ED60C674-9D3D-461C-819A-42C41238565E}
+AppName={#DisplayName}
+AppVersion={#Version}
+AppVerName={#DisplayName} {#Version}
+AppPublisher=@PLUGIN_AUTHOR@
+AppPublisherURL=@PLUGIN_WEBSITE@
+AppSupportURL=@PLUGIN_WEBSITE@
+; Where OBS Studio (installed, not portable) loads plugins from, for every user.
+DefaultDirName={commonappdata}\obs-studio\plugins\{#PluginName}
+DisableDirPage=yes
+DisableProgramGroupPage=yes
+PrivilegesRequired=admin
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+; OBS must be closed: it keeps the plugin's DLL loaded. (Mutex of a
+; non-portable OBS: frontend/utility/platform-windows.cpp.)
+AppMutex=OBSStudioCore
+CloseApplications=no
+LicenseFile=@PLUGIN_SOURCE_DIR@\LICENSE
+OutputBaseFilename={#PluginName}-{#Version}-windows-x64-installer
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+UninstallDisplayName={#DisplayName}
+SetupLogging=yes
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+english.ObsNotFound=OBS Studio doesn't seem to be installed on this computer.%n%n{#DisplayName} is a plugin for OBS Studio 32.2.0 or newer. Install anyway?
+english.ObsTooOld=This computer has OBS Studio %1, but {#DisplayName} needs OBS Studio 32.2.0 or newer. OBS won't load the plugin until you update it.%n%nInstall anyway?
+
+[InstallDelete]
+; Locale files and the like from an earlier version.
+Type: filesandordirs; Name: "{app}\data"
+
+[Files]
+; The module goes in two places, sharing {app}\data:
+; - {app}\<name>.dll: the layout OBS 33+ expects. OBS 33 loads it first and then skips
+;   the copy below ("Skipping legacy plugin ..., already loaded from ..." in its log), so
+;   the plugin isn't marked Legacy (frontend/plugin-manager/PluginModuleLoader_Windows.cpp).
+; - {app}\bin\64bit\<name>.dll: the only layout OBS 32.x loads.
+; The .pdb files are debug symbols, so OBS crash logs name the plugin's functions.
+Source: "{#StagingDir}\{#PluginName}\bin\64bit\{#PluginName}.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagingDir}\{#PluginName}\bin\64bit\{#PluginName}.pdb"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#StagingDir}\{#PluginName}\bin\64bit\{#PluginName}.dll"; DestDir: "{app}\bin\64bit"; Flags: ignoreversion
+Source: "{#StagingDir}\{#PluginName}\bin\64bit\{#PluginName}.pdb"; DestDir: "{app}\bin\64bit"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#StagingDir}\{#PluginName}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "@PLUGIN_SOURCE_DIR@\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+
+[Code]
+const
+  { Written by OBS's installer and updater (frontend/updater/updater.cpp),
+    in the 32-bit registry view. }
+  ObsUninstallKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\OBS Studio';
+  MinObsMajor = 32;
+  MinObsMinor = 2;
+  MinObsPatch = 0;
+
+{ The number at the start of S; removes it and the '.' after it from S. Any
+  other suffix ("-beta1") ends the version. }
+function TakeNumber(var S: String): Integer;
+var
+  I: Integer;
+begin
+  I := 1;
+  while (I <= Length(S)) and (S[I] >= '0') and (S[I] <= '9') do
+    I := I + 1;
+  Result := StrToIntDef(Copy(S, 1, I - 1), 0);
+  S := Copy(S, I, Length(S));
+  if (Length(S) > 0) and (S[1] = '.') then
+    S := Copy(S, 2, Length(S))
+  else
+    S := '';
+end;
+
+function ObsVersionSupported(Version: String): Boolean;
+var
+  Major, Minor, Patch: Integer;
+begin
+  Major := TakeNumber(Version);
+  Minor := TakeNumber(Version);
+  Patch := TakeNumber(Version);
+  if Major <> MinObsMajor then
+    Result := Major > MinObsMajor
+  else if Minor <> MinObsMinor then
+    Result := Minor > MinObsMinor
+  else
+    Result := Patch >= MinObsPatch;
+end;
+
+{ obs-asio 3.x and older installed into OBS's own program folder
+  (obs-plugins\64bit and data\obs-plugins). OBS would load that copy as well as
+  this one, so remove it. The folder is the one OBS's installer records under
+  HKLM\SOFTWARE\OBS Studio (the same lookup the 3.x installer used), or else
+  OBS's default install folder. }
+procedure RemoveOldInstall();
+var
+  ObsDir: String;
+begin
+  if not RegQueryStringValue(HKLM32, 'SOFTWARE\OBS Studio', '', ObsDir) then
+    ObsDir := ExpandConstant('{commonpf64}\obs-studio');
+  if (ObsDir = '') or not DirExists(ObsDir + '\obs-plugins\64bit') then
+    exit;
+  if FileExists(ObsDir + '\obs-plugins\64bit\{#PluginName}.dll') then
+  begin
+    Log('Removing an earlier version from ' + ObsDir);
+    DeleteFile(ObsDir + '\obs-plugins\64bit\{#PluginName}.dll');
+    DeleteFile(ObsDir + '\obs-plugins\64bit\{#PluginName}.pdb');
+    DelTree(ObsDir + '\data\obs-plugins\{#PluginName}', True, True, True);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    RemoveOldInstall();
+end;
+
+function InitializeSetup(): Boolean;
+var
+  Version: String;
+begin
+  Result := True;
+  Version := '';
+  if not RegQueryStringValue(HKLM32, ObsUninstallKey, 'DisplayVersion', Version) then
+    RegQueryStringValue(HKLM64, ObsUninstallKey, 'DisplayVersion', Version);
+
+  if Version = '' then
+  begin
+    Log('OBS Studio not found in the registry');
+    if SuppressibleMsgBox(CustomMessage('ObsNotFound'), mbConfirmation, MB_YESNO, IDYES) = IDNO then
+    begin
+      Result := False;
+      exit;
+    end;
+  end
+  else if not ObsVersionSupported(Version) then
+  begin
+    Log('OBS Studio ' + Version + ' is older than 32.2.0');
+    if SuppressibleMsgBox(FmtMessage(CustomMessage('ObsTooOld'), [Version]), mbError,
+                          MB_YESNO or MB_DEFBUTTON2, IDNO) = IDNO then
+    begin
+      Result := False;
+      exit;
+    end;
+  end
+  else
+    Log('Found OBS Studio ' + Version);
+end;
