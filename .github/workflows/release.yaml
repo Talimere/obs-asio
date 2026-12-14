@@ -1,0 +1,80 @@
+# Builds the Windows installer and attaches it to a draft GitHub release.
+#
+# - Push a tag that matches buildspec.json's version (e.g. 4.0.0, or 4.1.0-beta1 for a
+#   prerelease): builds, runs the unit tests, builds the installer, and creates a draft
+#   release for the tag with the installer attached. Review it on the Releases page, then
+#   publish it.
+# - Run it by hand (Actions tab -> Release -> Run workflow): builds, tests and builds the
+#   installer, and keeps it as a workflow artifact; no release.
+#
+# Uses the windows-x64 preset's toolchain (CI variant: warnings as errors), so the plugin is
+# built against OBS 32.2.0 from .deps, the oldest supported version.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+-*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Build Windows installer
+    # The presets use the "Visual Studio 18 2026" generator. GitHub is deprecating its VS 2026
+    # labels; when this one goes, the presets' generator (and this label) must change together.
+    runs-on: windows-2025-vs2026
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        run: |
+          $spec = Get-Content buildspec.json -Raw | ConvertFrom-Json
+          "name=$($spec.name)" >> $env:GITHUB_OUTPUT
+          "version=$($spec.version)" >> $env:GITHUB_OUTPUT
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $spec.version) {
+            Write-Error "Tag $env:GITHUB_REF_NAME doesn't match buildspec.json's version $($spec.version)."
+            exit 1
+          }
+
+      - name: Configure
+        run: cmake --preset windows-ci-x64 -DENABLE_TESTS=ON
+
+      - name: Build
+        run: cmake --build --preset windows-ci-x64
+
+      - name: Test
+        run: ctest --test-dir build_x64 -C RelWithDebInfo --output-on-failure
+
+      - name: Build installer
+        run: cmake --build --preset windows-ci-x64 --target installer
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.name }}-${{ steps.version.outputs.version }}-windows-x64-installer
+          path: build_x64/installer/*.exe
+          if-no-files-found: error
+
+      - name: Create draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $installer = Get-ChildItem build_x64/installer/*.exe | Select-Object -First 1
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLower()
+          $notes = "Requires Windows 10/11 x64 and OBS Studio 32.2.0 or newer.`n`nSHA-256 of $($installer.Name): ``$hash``"
+          $ghArgs = @('release', 'create', $tag, $installer.FullName, '--draft', '--verify-tag',
+                    '--title', "${{ steps.version.outputs.name }} $tag", '--notes', $notes)
+          if ($tag -match '-') { $ghArgs += '--prerelease' }
+          gh @ghArgs

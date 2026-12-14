@@ -59,6 +59,14 @@ cmake --build --preset windows-x64 --target installer
 It installs to `C:\ProgramData\obs-studio\plugins\obs-asio`, in both the OBS 32 layout
 (`bin\64bit\`) and the OBS 33+ layout, and removes a 3.x install from OBS's program folder.
 
+### Releases
+
+`.github/workflows/release.yaml` builds the installer on GitHub Actions. Pushing a tag that
+matches `buildspec.json`'s version (for example `4.0.0`, or `4.1.0-beta1` for a prerelease)
+builds and tests the plugin, then creates a **draft** release with the installer attached;
+publish it from the Releases page. Running the workflow by hand only builds the installer, as
+a workflow artifact.
+
 ### Tests
 
 The unit tests cover the audio path between the ASIO callback and OBS sources
